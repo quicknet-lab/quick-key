@@ -58,8 +58,9 @@ qk self-update       # qk first: a new firmware may need the new qk (2.0.0 does 
 qk update            # downloads the latest release; press the button when the screen asks
 ```
 
-The key checks the signature, refuses images older than the running
-firmware, and keeps all data. If the new firmware does not start, the key
+`qk self-update` installs only the `qk` package whose checksum is in the
+release's signed manifest. The key checks the signature, refuses images
+older than the running firmware, and keeps all data. If the new firmware does not start, the key
 rolls back to the previous one. `qk tui` has the same button on its Device
 tab.
 
@@ -133,7 +134,7 @@ being confirmed), or an option after which every use needs the button.
 qk tui                          # terminal UI with tabs for everything below (see "Terminal UI")
 qk info                         # firmware version, UUID
 qk updates                      # compare qk and the key's firmware with the latest release
-qk self-update                  # update qk itself to the latest release (--version <x.y.z>)
+qk self-update                  # update qk itself to the latest release (--version <x.y.z>, 2.1.0 or newer)
 qk reboot                       # restart the key
 qk update                       # 🔘 update to the latest release, data is kept
 qk update quick-key.bin         # 🔘 update from a signed image file
@@ -204,13 +205,13 @@ qk pwd add github --login dev --url https://github.com --generate 24
     # --generate LEN creates it on the key (4-128 characters)
     # --chars luds  (l=lower u=upper d=digits s=symbols)
     # --note <text>  --otp <OTP account name>
-    # --touch       🔘 reading or changing the record needs the button
+    # --touch       🔘 reading, changing or deleting the record needs the button
 qk pwd list                     # records without passwords
 qk pwd get github --show        # record with the password (by name or ID)
 qk pwd edit github --url https://github.com    # changes only the given fields
     # --name, --login, --note, --otp, --change-password (prompted),
     # --generate LEN, --touch / --no-touch
-qk pwd delete github            # delete a record
+qk pwd delete github            # delete a record (🔘 if it has --touch)
 qk pwd gen --length 20 --chars luds            # generate a password, not stored
 qk pwd status                   # PIN state, number of records
 qk pwd audit                    # weak and reused passwords (those protected by the button are skipped)

@@ -1,4 +1,4 @@
-# Password manager with the device PIN (314159 at start and end). Three button presses.
+# Password manager with the device PIN (314159 at start and end). Four button presses.
 import time
 from smartcard.System import readers
 
@@ -96,6 +96,10 @@ tid = dict(tlv_list(tx(0xA3, data=tlv(NAME, "Bänk") + tlv(PASS, "pin1") + tlv(F
 assert PASS not in get(tid)
 print("PRESS BUTTON: read 'Bänk' password (screen: 'B?nk')")
 assert get(tid, True)[PASS] == b"pin1"
+did = dict(tlv_list(tx(0xA3, data=tlv(NAME, "gone") + tlv(PASS, "pin2") + tlv(FLAGS, [1]))))[ID][0]
+print("PRESS BUTTON: delete record 'gone'")
+tx(0xA4, data=tlv(ID, [did]))
+tx(0xA4, data=tlv(ID, [did]), ok=0x6A88)
 
 # fill to 250 records with long fields: list needs several pages
 t = time.time()

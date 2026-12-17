@@ -228,6 +228,14 @@ static uint16_t do_delete(const apdu_t *a)
     int id = parse_id(a);
     if (id < 0) return SW_WRONG_DATA;
     if (!rec_exists(id)) return SW_REF_NOT_FOUND;
+    // A touch-protected record goes only with a press, as it changes only with one.
+    if (rec_load(id) && (s_rec.flags & PWD_FLAG_TOUCH)) {
+        char label[PWD_MAX_NAME + 1];
+        snprintf(label, sizeof(label), "%.*s", s_rec.len[PWD_F_NAME], s_rec.name);
+        memset(&s_rec, 0, sizeof(s_rec));
+        if (up_wait("Delete record?", label, 30000) != UP_OK) return SW_SECURITY_NOT_SATISFIED;
+    }
+    memset(&s_rec, 0, sizeof(s_rec));
     char k[8];
     rec_key(id, k);
     return store_del(NS_PWD, k) == ESP_OK ? SW_OK : SW_UNKNOWN;

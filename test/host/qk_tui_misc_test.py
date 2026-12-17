@@ -195,6 +195,16 @@ async def main():
         await close(pilot, app)
         print("passwords: audit finds weak and reused ones and skips the button-protected record")
 
+        tab.table().move_cursor(row=[r[0] for r in rows(app)].index("Bank"))
+        tab.table().focus()
+        await pilot.press("d")
+        await pilot.pause(0.4)
+        assert isinstance(dialog(app), qk_tui.Confirm)
+        await pilot.click("#yes")
+        await settle(pilot, app)
+        assert "pwd delete Bank" in fakeapps.presses and "Bank" not in [r[0] for r in rows(app)], rows(app)
+        print("passwords: deleting the button-protected record asks for the button")
+
         # ---- app-wide
         app.action_tab(3)
         await settle(pilot, app)

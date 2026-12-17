@@ -78,6 +78,9 @@ class FakePwd(qk.Pwd):
         return rid
 
     def delete(self, rid):
+        rec = next(r for r in self.records if r["id"] == rid)
+        if rec["flags"] & qk.PWD_TOUCH:
+            presses.append(f"pwd delete {rec['name']}")
         self.records[:] = [r for r in self.records if r["id"] != rid]
 
     def generate(self, length, chars):

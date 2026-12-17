@@ -906,9 +906,11 @@ class PasswordsTab(Panel):
     def action_delete(self):
         rid = self.selected()
         if rid:
+            touch = self.records[rid]["flags"] & qk.PWD_TOUCH
             self.app.confirm(f"Delete {self.records[rid]['name']}?",
                              lambda: self.app.with_pin(lambda pin: qk.Pwd().unlock(pin).delete(int(rid)),
-                                                       lambda _: self.load()), ok="Delete")
+                                                       lambda _: self.load(),
+                                                       press="to delete the record" if touch else None), ok="Delete")
 
     @on(Button.Pressed, "#gen")
     def gen(self):

@@ -67,28 +67,82 @@ st = qk.update_status()
 assert st["qk_newer"] is False and st["firmware_newer"] is False
 print("update status: newer, current, no key, source checkout")
 
-# ---- self-update
+# ---- self-update: only the package named in the signed manifest of the release
+import hashlib  # noqa: E402
+import json  # noqa: E402
+import tempfile  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
+
+os.environ["HOME"] = tempfile.mkdtemp()     # the downloads go to ~/.cache/quick-key
+rel_key, other_key = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+qk.RELEASE_SIGNING_KEY = rel_key.public_key().public_bytes_raw().hex()
+
+
+def github(version, wheel=b"wheel bytes", key=rel_key, manifest=None, sig=True, pkg=True, served=None):
+    """Fake GitHub with one release vVERSION (also the latest)."""
+    name = f"quick_key-{version}-py3-none-any.whl"
+    m = {"version": version, "app": "quick-key.bin", "flash": []}
+    if pkg:
+        m["qk"] = {"file": name, "sha256": hashlib.sha256(wheel).hexdigest()}
+    body = manifest if manifest is not None else json.dumps(m).encode()
+    files = {"manifest.json": body, name: served if served is not None else wheel}
+    if sig:
+        files["manifest.json.sig"] = key.sign(body)
+    info = {"tag_name": f"v{version}",
+            "assets": [{"name": n, "browser_download_url": "dl/" + n} for n in files]}
+    urls = []
+
+    def get(url, accept=None):
+        urls.append(url)
+        if url.startswith("dl/"):
+            return files[url[3:]]
+        assert url.endswith("/releases/latest") or url.endswith(f"/releases/tags/v{version}"), url
+        return json.dumps(info).encode()
+    qk._http_get = get
+    return urls
+
+
 calls = []
 qk.subprocess.run = lambda cmd, **kw: calls.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", "")
 state["installed"] = "1.0.0"
+github("2.1.0")
 log = []
-assert qk.self_update(log=log.append) == "1.1.0"
-assert calls[0][1:5] == ["-m", "pip", "install", "--quiet"] and calls[0][-1].endswith("/archive/refs/tags/v1.1.0.tar.gz"), calls
-assert calls[0][0] == sys.executable and log == ["installing qk 1.1.0..."]
-assert qk.self_update("1.0.5") == "1.0.5" and calls[1][-1].endswith("v1.0.5.tar.gz")        # an explicit version may be older
+assert qk.self_update(log=log.append) == "2.1.0"
+wheel = os.path.join(os.environ["HOME"], ".cache/quick-key/v2.1.0/quick_key-2.1.0-py3-none-any.whl")
+assert calls[0] == [sys.executable, "-m", "pip", "install", "--quiet", "--upgrade", wheel], calls
+assert open(wheel, "rb").read() == b"wheel bytes"
+assert log == ["downloading qk 2.1.0...", "installing qk 2.1.0..."], log
+urls = github("2.0.9")
+assert qk.self_update("2.0.9") == "2.0.9" and calls[1][-1].endswith("quick_key-2.0.9-py3-none-any.whl")  # may be older
+assert urls[0].endswith("/releases/tags/v2.0.9"), urls
+print("self-update: signed package installed, latest and a given version")
+
+for bad, text in ((dict(served=b"other bytes"), "checksum does not match the signed manifest"),
+                  (dict(key=other_key), "invalid signature"),
+                  (dict(sig=False), "no manifest.json.sig"),
+                  (dict(pkg=False), "no signed qk package"),
+                  (dict(manifest=json.dumps({"version": "2.0.0", "qk": {"file": "x.whl", "sha256": "0"}}).encode()),
+                   "manifest of version 2.0.0")):
+    github("2.1.0", **bad)
+    n = len(calls)
+    fails(lambda: qk.self_update(), text)
+    assert len(calls) == n, f"pip must not run: {text}"
+print("self-update refused: changed package, other key, no signature, no package, manifest of another version")
+
 fails(lambda: qk.self_update("1.0.0/../../evil"), "not a release version")
 fails(lambda: qk.self_update("1.0"), "not a release version")
-state["installed"] = "1.1.0"
+github("2.1.0")
+state["installed"] = "2.1.0"
 n = len(calls)
-assert qk.self_update() == "1.1.0" and len(calls) == n, "already current: nothing installed"
-state["installed"] = "2.0.0"
+assert qk.self_update() == "2.1.0" and len(calls) == n, "already current: nothing installed"
+state["installed"] = "3.0.0"
 fails(lambda: qk.self_update(), "older than the installed")
 state["installed"] = "source checkout"
 fails(lambda: qk.self_update(), "git pull")
 state["installed"] = "1.0.0"
 qk.subprocess.run = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", "ERROR: no network\n")
 fails(lambda: qk.self_update(), "ERROR: no network")
-print("self-update: pip command, current, older, source checkout, pip failure")
+print("self-update: bad version, current, older, source checkout, pip failure")
 
 # ---- key detection never raises
 import fido2.hid  # noqa: E402
@@ -155,11 +209,6 @@ qk.Card = lambda: PinCard(0x63C8, 0x63C7)
 fails(lambda: qk.Oath().unlock("000000"), "wrong PIN, 7 tries left")
 print("OTP unlock: PIN sent, old firmware, factory PIN, blocked and wrong PIN reported")
 # ---- manifest signature
-import tempfile  # noqa: E402
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
-
-rel_key, other_key = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
-qk.RELEASE_SIGNING_KEY = rel_key.public_key().public_bytes_raw().hex()
 manifest = b'{"version": "1.4.0"}\n'
 with tempfile.TemporaryDirectory() as d:
     def release(sig, body=manifest):
@@ -170,16 +219,13 @@ with tempfile.TemporaryDirectory() as d:
                 os.remove(sig_path)
         else:
             open(sig_path, "wb").write(sig)
-        return lambda: qk.manifest_check(d, log=logged.append)
+        return lambda: qk.manifest_check(d)
 
-    logged = []
     release(rel_key.sign(manifest))()
-    assert logged == [], logged
     fails(release(rel_key.sign(manifest), manifest.replace(b"4", b"5")), "invalid signature")
     fails(release(other_key.sign(manifest)), "invalid signature")
     fails(release(rel_key.sign(manifest)[:63]), "invalid signature")
     fails(release(rel_key.sign(manifest) + b"\0"), "invalid signature")
-    release(None)()
-    assert logged == ["warning: the release manifest is not signed (releases before 1.4.0)"], logged
-print("manifest signature: valid, changed manifest, other key, 63/65 bytes, unsigned with a warning")
+    fails(release(None), "not signed")
+print("manifest signature: valid, changed manifest, other key, 63/65 bytes, unsigned refused")
 print("QK TOOLS TEST DONE")

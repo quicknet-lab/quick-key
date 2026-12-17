@@ -452,6 +452,8 @@ class Pwd:
 
     def delete(self, rid):
         _, sw = self.card.send(0x00, 0xA4, 0, 0, tlv(PWD_ID, bytes([rid])), check=False)
+        if sw == 0x6982:
+            die("not confirmed on the key")
         if sw != 0x9000:
             die(f"no record {rid}")
 
@@ -771,6 +773,8 @@ def cmd_pwd_edit(args):
 def cmd_pwd_delete(args):
     p = Pwd().unlock(args.pin)
     rid = p.find(args.ref)
+    if p.get(rid)["flags"] & PWD_TOUCH:
+        print("Press the button on the key to delete the record...", file=sys.stderr)
     p.delete(rid)
     print(f"deleted id {rid}")
 
@@ -1174,22 +1178,76 @@ def _http_get(url, accept=None):
         die(f"download failed: {url}: {e}")
 
 
-def manifest_check(path, log=say):
+def manifest_check(path):
     """Checks manifest.json against manifest.json.sig and RELEASE_SIGNING_KEY.
-    A release without the signature file (1.0.0-1.3.0) passes with a warning;
-    a signature that does not verify is always refused."""
+    A manifest without its signature is refused: dropping the file must not
+    turn the check off."""
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
     sig_path = os.path.join(path, "manifest.json.sig")
     if not os.path.exists(sig_path):
-        log("warning: the release manifest is not signed (releases before 1.4.0)")
-        return
+        die("manifest.json is not signed (manifest.json.sig is missing)")
     sig = open(sig_path, "rb").read()
     try:
         Ed25519PublicKey.from_public_bytes(bytes.fromhex(RELEASE_SIGNING_KEY)).verify(
             sig, open(os.path.join(path, "manifest.json"), "rb").read())
     except (InvalidSignature, ValueError):
         die("manifest.json: invalid signature, not the Quick-Key release key")
+
+
+def release_info(version=None):
+    """GitHub's description of the release vX.Y.Z, or of the latest release."""
+    which = f"tags/v{version}" if version else "latest"
+    return json.loads(_http_get(f"https://api.github.com/repos/{GITHUB_REPO}/releases/{which}",
+                                "application/vnd.github+json"))
+
+
+def release_assets(info):
+    return {a["name"]: a["browser_download_url"] for a in info.get("assets", [])}
+
+
+def release_download(assets, name, path):
+    """Downloads the release file `name` into the directory `path`."""
+    if name not in assets:
+        die(f"the release has no {name}")
+    with open(os.path.join(path, name), "wb") as f:
+        f.write(_http_get(assets[name]))
+
+
+def fetch_manifest(info):
+    """(directory, manifest) of a GitHub release: manifest.json downloaded into
+    ~/.cache/quick-key/<tag> and checked against its signature."""
+    tag = info["tag_name"]
+    if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+        die(f"not a release tag: {tag}")
+    assets = release_assets(info)
+    path = os.path.join(os.path.expanduser("~/.cache/quick-key"), tag)
+    os.makedirs(path, exist_ok=True)
+    for name in ("manifest.json", "manifest.json.sig"):
+        release_download(assets, name, path)
+    manifest_check(path)
+    manifest = json.load(open(os.path.join(path, "manifest.json")))
+    if manifest.get("version") != tag[1:]:
+        die(f"release {tag} carries the manifest of version {manifest.get('version')}")
+    return path, manifest
+
+
+def fetch_qk_package(info):
+    """Path of the qk package (wheel) of a GitHub release, checked against the
+    SHA-256 in its signed manifest: qk updates itself only with code signed by
+    the Quick-Key release key, as the key's firmware does."""
+    path, manifest = fetch_manifest(info)
+    pkg = manifest.get("qk")
+    if not isinstance(pkg, dict) or not isinstance(pkg.get("file"), str):
+        die(f"release {info['tag_name']} has no signed qk package (releases before 2.1.0)")
+    name = os.path.basename(pkg["file"])
+    if not name.endswith(".whl"):
+        die(f"{name}: not a qk package")
+    release_download(release_assets(info), name, path)
+    with open(os.path.join(path, name), "rb") as f:
+        if hashlib.sha256(f.read()).hexdigest() != pkg.get("sha256"):
+            die(f"{name}: checksum does not match the signed manifest")
+    return os.path.join(path, name)
 
 
 def fetch_release(source=None, log=say):
@@ -1200,32 +1258,18 @@ def fetch_release(source=None, log=say):
     release key."""
     if source and os.path.isdir(source):
         path = source
-        manifest_check(path, log)
+        manifest_check(path)
     else:
-        info = json.loads(_http_get(f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest",
-                                    "application/vnd.github+json"))
+        info = release_info()
         tag = info["tag_name"]
-        assets = {a["name"]: a["browser_download_url"] for a in info.get("assets", [])}
-        if "manifest.json" not in assets or "SHA256SUMS" not in assets:
-            die(f"release {tag} has no manifest.json / SHA256SUMS")
-        path = os.path.join(os.path.expanduser("~/.cache/quick-key"), tag)
-        os.makedirs(path, exist_ok=True)
+        assets = release_assets(info)
+        if "SHA256SUMS" not in assets:
+            die(f"release {tag} has no SHA256SUMS")
         log(f"downloading release {tag}...")
-        for name in ("SHA256SUMS", "manifest.json", "manifest.json.sig"):
-            if name not in assets:
-                if os.path.exists(os.path.join(path, name)):
-                    os.remove(os.path.join(path, name))
-                continue
-            with open(os.path.join(path, name), "wb") as f:
-                f.write(_http_get(assets[name]))
-        manifest_check(path, log)
-        manifest = json.load(open(os.path.join(path, "manifest.json")))
+        path, manifest = fetch_manifest(info)
+        release_download(assets, "SHA256SUMS", path)
         for part in manifest["flash"]:
-            name = os.path.basename(part["file"])
-            if name not in assets:
-                die(f"release {tag} has no {name}")
-            with open(os.path.join(path, name), "wb") as f:
-                f.write(_http_get(assets[name]))
+            release_download(assets, os.path.basename(part["file"]), path)
     sums = {}
     for line in open(os.path.join(path, "SHA256SUMS")):
         digest, name = line.split()
@@ -1351,9 +1395,7 @@ def version_tuple(v):
 
 def latest_release():
     """Version (x.y.z) of the latest GitHub Release."""
-    info = json.loads(_http_get(f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest",
-                                "application/vnd.github+json"))
-    return info["tag_name"].lstrip("v")
+    return release_info()["tag_name"].lstrip("v")
 
 
 def update_status():
@@ -1372,19 +1414,27 @@ def update_status():
 
 def self_update(version=None, log=say):
     """Installs a release of qk (the latest unless `version`) into the environment it runs from;
-    returns the version. The new code runs after qk is started again."""
+    returns the version. Only the package named in the release's signed
+    manifest is installed (fetch_qk_package). The new code runs after qk is
+    started again."""
     if qk_version() == "source checkout":
         die("qk runs from a source checkout: update it with git pull")
-    target = (version or latest_release()).lstrip("v")
+    if version is not None:
+        version = version.lstrip("v")
+        if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+            die(f"not a release version: {version}")
+    info = release_info(version)
+    target = info["tag_name"].lstrip("v")
     if not re.fullmatch(r"\d+\.\d+\.\d+", target):
         die(f"not a release version: {target}")
     if target == qk_version():
         return target
     if not version and version_tuple(target) < version_tuple(qk_version()):
         die(f"the latest release {target} is older than the installed qk {qk_version()}")
+    log(f"downloading qk {target}...")
+    package = fetch_qk_package(info)
     log(f"installing qk {target}...")
-    r = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--upgrade",
-                        f"https://github.com/{GITHUB_REPO}/archive/refs/tags/v{target}.tar.gz"],
+    r = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--upgrade", package],
                        capture_output=True, text=True, check=False)
     if r.returncode:
         die("pip could not install it: " + (r.stderr.strip().splitlines() or ["unknown error"])[-1])
