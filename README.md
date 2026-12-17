@@ -26,7 +26,10 @@ It puts `qk` and its Python libraries into `~/.local/share/quick-key` and the
 `qk` command into `~/.local/bin` (it tells you if that is not on your
 `PATH`). On Linux it also installs the smart card service (`pcscd`) and a
 udev rule so that the key works without root; that part asks for `sudo`.
-Running the command again updates `qk`.
+Running the command again reinstalls `qk`; once it is installed, update it
+with `qk self-update`, which checks the release signature (see
+[Updating](#updating)). The install command itself trusts GitHub: check the
+release on its page if in doubt.
 
 Requirements: Python 3.9 or newer (macOS: from python.org or Homebrew).
 
@@ -93,6 +96,11 @@ On its first start a released key burns into the chip's eFuses:
   their own, not in the data store, and a PIN change erases the record under
   the old PIN from flash as soon as the new one is written and checked.
 - **No logs**: a release writes nothing to the UART pins.
+- **Signed releases for `qk` as well**: `qk flash`, `qk update` and
+  `qk self-update` refuse a release whose `manifest.json` is not signed with
+  the Quick-Key manifest key; `qk self-update` (since 2.1.0) installs only
+  the `qk` package whose checksum that manifest carries. A changed GitHub
+  release is refused before anything is installed or written to the key.
 
 The bootloader turns flash encryption on in Development mode; the firmware
 switches it to Release mode once it has started and a computer has seen it
@@ -282,7 +290,7 @@ If the reader is busy (`Reader in use`), GnuPG's `scdaemon` holds it:
 | Passkeys | list with filter (`/`), details (Enter), rename (`e`), delete (`d`), "always ask for the PIN" (`u`), large blobs (`b`), FIDO reset |
 | SSH | SSH keys on the key: create (`n`, 🔘), show the public key (Enter), save the key files (`w`), delete (`d`) |
 | OTP | codes with a countdown (after the device PIN), filter, add (also from an `otpauth://` link), delete, HMAC slots (`h`, 🔘), reset |
-| Passwords | filter, open (Enter), add/edit/delete, copy login (`l`) or password (`c`), generate, audit, export/import, erase |
+| Passwords | filter, open (Enter), add/edit/delete (🔘 for records protected by the button), copy login (`l`) or password (`c`), generate, audit, export/import, erase |
 | OpenPGP | generate (`g`) and import (`i`) keys, SSH key (`s`), export the OpenPGP public key (`x`), button policy (`t`), cardholder (`c`), reset |
 | PIV | generate keys (`g`), self-signed certificate (`s`), request (`c`), import (`i`), export (`x`) and delete (`d`) certificates, management key (`m`), reset |
 
