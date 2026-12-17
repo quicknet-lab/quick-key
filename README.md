@@ -96,6 +96,10 @@ On its first start a released key burns into the chip's eFuses:
   their own, not in the data store, and a PIN change erases the record under
   the old PIN from flash as soon as the new one is written and checked.
 - **No logs**: a release writes nothing to the UART pins.
+- **Nothing left for the next program**: a long answer the card sends in
+  parts (e.g. a password) is dropped if its program stops reading it for 5
+  seconds, and when the computer powers the card off or resets it, so another
+  program on the computer can't pick up the rest.
 - **Signed releases for `qk` as well**: `qk flash`, `qk update` and
   `qk self-update` refuse a release whose `manifest.json` is not signed with
   the Quick-Key manifest key; `qk self-update` (since 2.1.0) installs only
@@ -352,7 +356,8 @@ Defaults:
 ## Tests
 
 ```sh
-make -C test/host               # CBOR, APDU, vault, shared PIN, Ed25519/X25519, passwords, OTP (needs ESP-IDF for mbedTLS)
+make -C test/host               # CBOR, APDU, vault, shared PIN, Ed25519/X25519, passwords, OTP (needs ESP-IDF for mbedTLS;
+                                #   if it hangs at start on macOS, ASan is at fault: add SANITIZE=undefined)
 python3 test/host/qk_pwd_test.py   # password export/import in qk, no key needed
 ```
 

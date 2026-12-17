@@ -66,7 +66,7 @@ static volatile bool s_busy;           // the worker owns s_cmd/s_tx
 static volatile bool s_out_held;       // OUT stays unarmed until the reply (flow control)
 static bool s_out_armed;
 static volatile uint32_t s_gen, s_req_gen;     // bus resets; the reset count when s_cmd was posted
-static volatile bool s_apdu_reset_req; // ICC power on: the worker resets the APDU layer
+static volatile bool s_apdu_reset_req; // ICC power on/off or bus reset: the worker resets the APDU layer
 static int64_t s_last_ext_us;
 static SemaphoreHandle_t s_in_free;
 
@@ -134,6 +134,12 @@ static void reply_now(void)
         n = CCID_HDR + sizeof(s_atr);
         break;
     case PC_TO_RDR_ICC_POWER_OFF:
+        // The session ends: an unread rest of a response and the verified
+        // PINs go with it, as on a real card that loses power.
+        s_apdu_reset_req = true;
+        wr_hdr(s_ctl, RDR_TO_PC_SLOT_STATUS, 0, seq, STATUS_OK, 0, 0);
+        n = CCID_HDR;
+        break;
     case PC_TO_RDR_GET_SLOT_STATUS:
     case PC_TO_RDR_ICC_CLOCK:
     case PC_TO_RDR_ABORT:
@@ -242,6 +248,7 @@ static void drv_reset(uint8_t rhport)
     s_out_held = false;
     s_out_armed = false;
     s_gen++;                    // a request still in the worker is dropped when it ends
+    s_apdu_reset_req = true;    // a new session after the reset starts clean
     xSemaphoreGive(s_in_free);
 }
 

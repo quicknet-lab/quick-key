@@ -15,7 +15,7 @@ Where a script prints `PRESS BUTTON`, press BOOT when the screen asks for it.
 | `review_fixes_test.py` | FIDO version from `PROJECT_VER` (CTAPHID INIT, getInfo); OpenPGP SELECT DATA (A5) with a response pending; a 4106-byte CCID message; PIV 9C PIN "always" next to 9A "once"; PIV reset | 1 |
 | `fido_token_test.py` | pinUvAuthToken: one getAssertion per token, expiry if unused for 30 s, invalidated by a PIN change through PIV; largeBlobs upload survives an unauthenticated write; getPinRetries powerCycleState after 3 wrong PINs (reboots the key via `qk reboot`) | 0 |
 | `apps_fixes_test.py` | OpenPGP import with a truncated 7F48 length rejected; changing a `--touch` password record (also clearing its flag) asks for the button | 2 |
-| `transport_test.py` | CTAPHID: random channel IDs, unknown channel rejected, LOCK unsupported; CCID: a card reset (ICC power on) drops the PIV PIN state | 0 |
+| `transport_test.py` | CTAPHID: random channel IDs, unknown channel rejected, LOCK unsupported; CCID: a card reset (ICC power on) drops the PIV PIN state; an unread rest of a response (GET RESPONSE) is dropped after 5 s | 0 |
 | `ctap_len_test.py` | Oversized pinHashEnc / newPinEnc / hmac-secret saltEnc are rejected before decryption (both PIN protocols), no PIN tries spent | 0 |
 | `always_uv_test.py` | authenticatorConfig: alwaysUv on/off, rejection without UV, U2F gets disabled | 1 |
 | `ed25519_test.py` | Ed25519 (COSE −8): registration, sign-in, rk in credentialManagement, algorithm order | 4 |

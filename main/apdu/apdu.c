@@ -1,6 +1,12 @@
 #include "apdu.h"
 #include "apps/apps.h"
 #include <string.h>
+#include "esp_timer.h"
+
+// A client asks for the rest of a long response right away (GET RESPONSE in
+// the same transaction); a rest left longer was abandoned, and must not wait
+// for whichever program talks to the card next.
+#define PENDING_US      (5 * 1000000LL)
 
 static const app_t *s_selected;
 
@@ -13,6 +19,15 @@ static uint8_t s_chain_hdr[4];     // CLA (without the chaining bit), INS, P1, P
 // Pending response data for GET RESPONSE.
 static uint8_t s_pending[APDU_MAX_DATA];
 static size_t s_pending_len, s_pending_off;
+static int64_t s_pending_at;           // when the client last got a part
+
+// Drops the pending response and wipes it: it may be a password or an OTP
+// secret, and nothing but its own client should ever read it.
+static void drop_pending(void)
+{
+    memset(s_pending, 0, s_pending_len);
+    s_pending_len = s_pending_off = 0;
+}
 
 static const app_t *const s_apps[] = {
     &app_openpgp,
@@ -34,7 +49,7 @@ void apdu_reset(void)
     deselect();
     s_chaining = false;
     s_chain_len = 0;
-    s_pending_len = s_pending_off = 0;
+    drop_pending();
 }
 
 static bool parse(const uint8_t *in, size_t len, apdu_t *a)
@@ -103,9 +118,10 @@ static size_t emit_pending(const apdu_t *a, uint8_t *out, size_t cap)
     size_t n = remaining < max ? remaining : max;
     memcpy(out, s_pending + s_pending_off, n);
     s_pending_off += n;
+    s_pending_at = esp_timer_get_time();
     remaining -= n;
     if (remaining == 0) {
-        s_pending_len = s_pending_off = 0;
+        drop_pending();
         return finish(out, n, SW_OK);
     }
     return finish(out, n, SW_BYTES_REMAINING | (remaining > 255 ? 0 : remaining));
@@ -125,6 +141,7 @@ static const app_t *find_app(const uint8_t *aid, size_t len)
 size_t apdu_process(const uint8_t *in, size_t len, uint8_t *out, size_t cap)
 {
     apdu_t a;
+    if (s_pending_len && esp_timer_get_time() - s_pending_at > PENDING_US) drop_pending();
     if (!parse(in, len, &a)) return finish(out, 0, SW_WRONG_LENGTH);
 
     // GET RESPONSE, or OATH SEND REMAINING (A5) while data is pending. In the
@@ -135,7 +152,7 @@ size_t apdu_process(const uint8_t *in, size_t len, uint8_t *out, size_t cap)
         if (s_pending_len == 0) return finish(out, 0, SW_CONDITIONS_NOT_SATISFIED);
         return emit_pending(&a, out, cap);
     }
-    s_pending_len = s_pending_off = 0;
+    drop_pending();
 
     // A chain continues only with the same command: anything else (e.g. from
     // another program on the host) must not be glued to its data.
@@ -186,7 +203,10 @@ size_t apdu_process(const uint8_t *in, size_t len, uint8_t *out, size_t cap)
         sw = s_selected->process(&a, &r);
     }
 
-    if (r.len == 0 || sw != SW_OK) return finish(out, 0, sw);
+    if (r.len == 0 || sw != SW_OK) {
+        memset(s_pending, 0, r.len);        // data of a failed command is never sent
+        return finish(out, 0, sw);
+    }
     s_pending_len = r.len;
     s_pending_off = 0;
     return emit_pending(&a, out, cap);

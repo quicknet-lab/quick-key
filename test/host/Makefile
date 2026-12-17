@@ -1,7 +1,9 @@
 MAIN := ../../main
 IDF_PATH ?= $(HOME)/esp/esp-idf
 MBEDTLS := $(IDF_PATH)/components/mbedtls/mbedtls
-CFLAGS := -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -g -fsanitize=address,undefined -I$(MAIN) -Istub -I$(MBEDTLS)/include
+# ASan hangs at process start on some macOS versions: `make SANITIZE=undefined` there.
+SANITIZE ?= address,undefined
+CFLAGS := -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -g -fsanitize=$(SANITIZE) -I$(MAIN) -Istub -I$(MBEDTLS)/include
 SRCS := test_main.c $(MAIN)/fido/cbor.c $(MAIN)/apdu/apdu.c $(MAIN)/core/crypto.c $(MAIN)/core/vault.c $(MAIN)/core/devpin.c $(MAIN)/core/pinstore.c $(MAIN)/apps/pwd_rec.c stub/store_mem.c stub/partition_mem.c stub/chipkey_soft.c \
         $(MAIN)/third_party/monocypher/monocypher.c $(MAIN)/third_party/monocypher/monocypher-ed25519.c
 # The OTP application with the real APDU helpers, vault and device PIN.

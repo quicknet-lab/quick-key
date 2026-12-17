@@ -160,6 +160,28 @@ static void test_apdu(void)
     assert(n == 258 && sw_of(n) == (0x6100 | 88) && out[0] == (uint8_t)256);
     n = apdu_process(gr, sizeof(gr), out, sizeof(out));
     assert(n == 90 && sw_of(n) == SW_OK && out[87] == (uint8_t)599);
+    // nothing is left to read once it is all out
+    n = apdu_process(gr, sizeof(gr), out, sizeof(out));
+    assert(n == 2 && sw_of(n) == SW_CONDITIONS_NOT_SATISFIED);
+    // a reset of the card (power on/off, USB reset) drops an unread rest
+    n = apdu_process(big, sizeof(big), out, sizeof(out));
+    assert(sw_of(n) == 0x6100);
+    apdu_reset();
+    n = apdu_process(gr, sizeof(gr), out, sizeof(out));
+    assert(n == 2 && sw_of(n) == SW_CONDITIONS_NOT_SATISFIED);
+    n = apdu_process(sel, sizeof(sel), out, sizeof(out));
+    assert(sw_of(n) == SW_OK);
+    // a rest left unread for more than 5 s is dropped: the next program
+    // to use the card must not get it
+    extern int64_t g_fake_time_us;
+    n = apdu_process(big, sizeof(big), out, sizeof(out));
+    assert(sw_of(n) == 0x6100);
+    g_fake_time_us += 4 * 1000000LL;
+    n = apdu_process(gr, sizeof(gr), out, sizeof(out));
+    assert(n == 258 && sw_of(n) == (0x6100 | 88));         // in time: the next part
+    g_fake_time_us += 5 * 1000000LL + 1;
+    n = apdu_process(gr, sizeof(gr), out, sizeof(out));
+    assert(n == 2 && sw_of(n) == SW_CONDITIONS_NOT_SATISFIED);
 
     // A5 with data pending: a command of its own outside OATH...
     n = apdu_process(big, sizeof(big), out, sizeof(out));
