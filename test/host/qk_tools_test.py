@@ -144,20 +144,28 @@ qk.subprocess.run = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", "E
 fails(lambda: qk.self_update(), "ERROR: no network")
 print("self-update: bad version, current, older, source checkout, pip failure")
 
-# ---- key detection never raises
+# ---- key detection never raises and opens no device (an open, and its
+# close, would break another program's FIDO request waiting for the button)
 import fido2.hid  # noqa: E402
-fido2.hid.CtapHidDevice.list_devices = staticmethod(lambda: [])
+
+
+def _no_open(*a, **kw):
+    raise AssertionError("device_present opened a device")
+
+
+fido2.hid.CtapHidDevice.list_devices = staticmethod(_no_open)
+fido2.hid.open_connection = _no_open
+fido2.hid.list_descriptors = lambda: []
 assert qk.device_present() is False
-fido2.hid.CtapHidDevice.list_devices = staticmethod(lambda: (_ for _ in ()).throw(OSError("no hid")))
+fido2.hid.list_descriptors = lambda: (_ for _ in ()).throw(OSError("no hid"))
 assert qk.device_present() is False
 
 
-class Desc:
-    def __init__(self, vid, pid):
-        self.descriptor = type("D", (), {"vid": vid, "pid": pid})
+def Desc(vid, pid):
+    return type("D", (), {"vid": vid, "pid": pid})
 
 
-fido2.hid.CtapHidDevice.list_devices = staticmethod(lambda: [Desc(1, 2), Desc(qk.VID, qk.PID)])
+fido2.hid.list_descriptors = lambda: [Desc(1, 2), Desc(qk.VID, qk.PID)]
 assert qk.device_present() is True
 print("device_present")
 

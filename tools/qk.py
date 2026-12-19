@@ -1442,10 +1442,12 @@ def self_update(version=None, log=say):
 
 
 def device_present():
-    """True if a Quick-Key is plugged in (FIDO interface); talks to nothing."""
+    """True if a Quick-Key is plugged in (FIDO interface); opens no device and talks to nothing.
+    (CtapHidDevice.list_devices() would open every FIDO device and send it INIT: on macOS each such
+    open and close aborts another program's request that is waiting for the button, e.g. ssh.)"""
     try:
-        from fido2.hid import CtapHidDevice
-        return any(d.descriptor.vid == VID and d.descriptor.pid == PID for d in CtapHidDevice.list_devices())
+        from fido2.hid import list_descriptors
+        return any(d.vid == VID and d.pid == PID for d in list_descriptors())
     except Exception:  # noqa: BLE001
         return False
 
